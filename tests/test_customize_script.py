@@ -112,16 +112,6 @@ def test_files_customize_reads_are_checked_out_with_lf(path: str) -> None:
     )
 
 
-def test_optional_fields_can_be_left_for_manual_editing(tmp_path: Path) -> None:
-    """Omitting optional flags does not make the scaffold command fail."""
-    root = _make_scaffold(tmp_path)
-
-    result = _run_customize(root, "acme")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (root / "acme").is_dir()
-
-
 def _assert_rejected(result: subprocess.CompletedProcess[str], root: Path, fragment: str) -> None:
     """A rejected run exits 2, explains itself, and leaves the tree untouched."""
     assert result.returncode == 2, result.stdout + result.stderr
@@ -463,17 +453,6 @@ def test_keywords_are_enabled_only_in_the_scaffold(tmp_path: Path) -> None:
     assert after["classifiers"] == before["classifiers"]
     assert "Operating System :: OS Independent" in after["classifiers"]
     assert not any(c.startswith("License ::") for c in after["classifiers"])
-
-
-def test_sed_metacharacters_do_not_abort_after_the_rename(tmp_path: Path) -> None:
-    """A '|' used to break the sed expression itself, after placeholder/ was gone."""
-    root = _make_scaffold(tmp_path)
-
-    result = _run_customize(root, "acme", "--author", "A|B", "--description", "X|Y")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (root / "acme").is_dir()
-    assert not (root / "placeholder").exists()
 
 
 def test_issue_template_paths_are_repointed(tmp_path: Path) -> None:

@@ -91,6 +91,15 @@ apply that commit by hand instead:
 git cherry-pick --abort
 ```
 
+### Template-only files
+
+Scaffolding deletes the files that only serve the template (`CONTRIBUTING.md`,
+`docs/getting-started.md`, `.github/workflows/scaffold-test.yml`,
+`tests/test_customize_script.py`, `bin/customize.sh`). A template commit that
+edits one of them conflicts as modify/delete; keep it deleted with `git rm`.
+Repos scaffolded before this cleanup existed still carry them, and their
+`scaffold-test.yml` fails CI; delete those files with `git rm` too.
+
 ## Confirm before moving on
 
 ```bash
@@ -111,5 +120,5 @@ CI enforces this for `pyproject.toml`, and for a `repositoryUrl` in
 `tox -e placeholders` environment that the default `tox` gate does not run. A
 plugin that never set `repositoryUrl` starts failing that check once it pulls
 this rule; set it to the plugin's own repository. The same holds for a
-`name` still ending in `-my-plugin`, the scaffold's default. A hand-resolved conflict can
-leave `placeholder` anywhere else, so run the grep yourself.
+`name` still ending in `-my-plugin`, the scaffold's default. A hand-resolved
+conflict can leave `placeholder` anywhere else, so run the grep yourself.

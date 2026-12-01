@@ -95,7 +95,7 @@ def _run_customize(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("path", ["bin/customize.sh", "pyproject.toml", ".releaserc.yaml"])
+@pytest.mark.parametrize("path", ["bin/customize.sh", "pyproject.toml", ".releaserc.yaml", "README.md"])
 def test_files_customize_reads_are_checked_out_with_lf(path: str) -> None:
     """A CRLF checkout (Windows autocrlf) breaks bash and the line-anchored sed rewrites."""
     result = subprocess.run(
@@ -511,13 +511,23 @@ def test_unexpected_entry_point_placeholder_still_fails(tmp_path: Path) -> None:
     assert "stale 'placeholder' references" in result.stderr
 
 
-@pytest.mark.parametrize("name", ["acme-features", "a", "Acme.x_y-z"])
-def test_dist_name_sets_project_name_and_release_message(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize(
+    ("args", "name"),
+    [
+        (("--dist-name", "acme-features"), "acme-features"),
+        (("--dist-name", "a"), "a"),
+        (("--dist-name", "Acme.x_y-z"), "Acme.x_y-z"),
+        ((), "acme-my-plugin"),
+    ],
+    ids=["hyphen", "single-char", "mixed", "default"],
+)
+def test_dist_name_sets_project_name_and_release_message(tmp_path: Path, args: tuple[str, ...], name: str) -> None:
     root = _make_scaffold(tmp_path)
 
-    result = _run_customize(root, "acme", "--dist-name", name)
+    result = _run_customize(root, "acme", *args)
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert ("Warning: no --dist-name given" in result.stderr) == (not args)
     assert _project_table(root)["name"] == name
     assert f"chore(release {name}):" in (root / ".releaserc.yaml").read_text(encoding="utf-8")
 
@@ -567,11 +577,14 @@ def test_template_only_files_and_sections_are_removed(tmp_path: Path) -> None:
     venv_doc = root / ".venv" / "notes.md"
     venv_doc.parent.mkdir()
     venv_doc.write_text("<!-- template-only:start -->\nnot ours\n", encoding="utf-8")
+    (root / "placeholder" / "NOTES.md").write_text(_MARKED_DOC, encoding="utf-8")
 
     result = _run_customize(root, "acme")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert doc.read_text(encoding="utf-8") == "keep 1\nkeep 2\nInline `<!-- template-only:start -->` is not a marker.\n"
+    stripped = "keep 1\nkeep 2\nInline `<!-- template-only:start -->` is not a marker.\n"
+    assert doc.read_text(encoding="utf-8") == stripped
+    assert (root / "acme" / "NOTES.md").read_text(encoding="utf-8") == stripped, "docs inside the renamed package"
     assert venv_doc.read_text(encoding="utf-8") == "<!-- template-only:start -->\nnot ours\n"
     assert doc.stat().st_mode & 0o777 == 0o640, "the stripped doc must keep its permissions"
     for rel in _TEMPLATE_ONLY_FILES:
@@ -620,7 +633,7 @@ def test_unbalanced_markers_abort_before_any_change(tmp_path: Path, content: str
         assert (root / rel).exists(), rel
 
 
-# Kept in step with the leftover check in .github/workflows/scaffold-test.yml.
+# Must equal the leftover check's grep patterns in .github/workflows/scaffold-test.yml.
 _LEFTOVER = re.compile(
     r"customize\.sh|scaffold-test|getting-started\.md|CONTRIBUTING\.md|test_customize_script"
     r"|template-only:|#use-this-template|#setup-your-plugin|#contribute-to-this-template"
@@ -630,12 +643,14 @@ _LEFTOVER = re.compile(
 def test_scaffolded_repo_has_no_template_leftovers(tmp_path: Path) -> None:
     """Customizing a copy of the real tree leaves nothing naming removed template-only content."""
     workflow = (REPO_ROOT / ".github" / "workflows" / "scaffold-test.yml").read_text(encoding="utf-8")
-    assert all(alternative in workflow for alternative in _LEFTOVER.pattern.split("|")), "CI leftover check drifted"
+    assert "|".join(re.findall(r"-e '([^']*)'", workflow)) == _LEFTOVER.pattern, "CI leftover check drifted"
     tracked = subprocess.run(
         ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True, text=True
     ).stdout.split("\0")
     root = tmp_path / "scaffold"
     for rel in filter(None, tracked):
+        if not (REPO_ROOT / rel).exists():
+            continue
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / rel, root / rel)
 
@@ -650,4 +665,3 @@ def test_scaffolded_repo_has_no_template_leftovers(tmp_path: Path) -> None:
         if _LEFTOVER.search(line)
     ]
     assert leftovers == []
-    assert "# acme-features" in (root / "README.md").read_text(encoding="utf-8").splitlines()

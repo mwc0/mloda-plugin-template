@@ -117,6 +117,9 @@ for opt_pair in "--author:$AUTHOR" "--email:$EMAIL" "--description:$DESCRIPTION"
 done
 unset opt_pair opt_name opt_value
 
+if [[ -z "$DIST_NAME" ]]; then
+  echo "Warning: no --dist-name given; project.name defaults to ${PACKAGE}-my-plugin, which tox -e placeholders flags." >&2
+fi
 DIST_NAME="${DIST_NAME:-${PACKAGE}-my-plugin}"
 # PEP 508 project name.
 DIST_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$'
@@ -155,8 +158,8 @@ sed_inplace() {
 # Prints Markdown file $1 without its template-only blocks; exits 3 on an unbalanced marker.
 strip_template_only() {
   awk '
-    /^[ \t]*<!-- template-only:start -->[ \t]*$/ { if (inside) exit 3; inside = 1; next }
-    /^[ \t]*<!-- template-only:end -->[ \t]*$/ { if (!inside) exit 3; inside = 0; next }
+    /^[ \t]*<!-- template-only:start -->[ \t\r]*$/ { if (inside) exit 3; inside = 1; next }
+    /^[ \t]*<!-- template-only:end -->[ \t\r]*$/ { if (!inside) exit 3; inside = 0; next }
     !inside { print }
     END { if (inside) exit 3 }
   ' "$1"
@@ -255,6 +258,8 @@ fi
 echo "==> Removing template-only docs sections"
 while IFS= read -r doc; do
   [[ -n "$doc" ]] || continue
+  # Collected before the rename.
+  doc="${doc/#.\/placeholder\//./${PACKAGE}/}"
   stripped="$(strip_template_only "$doc")"
   # Rewrite in place so the file keeps its permissions.
   printf '%s\n' "$stripped" > "$doc"

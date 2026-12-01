@@ -511,14 +511,15 @@ def test_unexpected_entry_point_placeholder_still_fails(tmp_path: Path) -> None:
     assert "stale 'placeholder' references" in result.stderr
 
 
-def test_dist_name_sets_project_name_and_release_message(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["acme-features", "a", "Acme.x_y-z"])
+def test_dist_name_sets_project_name_and_release_message(tmp_path: Path, name: str) -> None:
     root = _make_scaffold(tmp_path)
 
-    result = _run_customize(root, "acme", "--dist-name", "acme-features")
+    result = _run_customize(root, "acme", "--dist-name", name)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _project_table(root)["name"] == "acme-features"
-    assert "chore(release acme-features):" in (root / ".releaserc.yaml").read_text(encoding="utf-8")
+    assert _project_table(root)["name"] == name
+    assert f"chore(release {name}):" in (root / ".releaserc.yaml").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", ["-acme", "acme-", "acme features", "acme/features"])
@@ -563,11 +564,15 @@ def _add_template_only_content(root: Path) -> Path:
 def test_template_only_files_and_sections_are_removed(tmp_path: Path) -> None:
     root = _make_scaffold(tmp_path)
     doc = _add_template_only_content(root)
+    venv_doc = root / ".venv" / "notes.md"
+    venv_doc.parent.mkdir()
+    venv_doc.write_text("<!-- template-only:start -->\nnot ours\n", encoding="utf-8")
 
     result = _run_customize(root, "acme")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert doc.read_text(encoding="utf-8") == "keep 1\nkeep 2\nInline `<!-- template-only:start -->` is not a marker.\n"
+    assert venv_doc.read_text(encoding="utf-8") == "<!-- template-only:start -->\nnot ours\n"
     assert doc.stat().st_mode & 0o777 == 0o640, "the stripped doc must keep its permissions"
     for rel in _TEMPLATE_ONLY_FILES:
         assert not (root / rel).exists(), rel
@@ -577,13 +582,15 @@ def test_template_only_files_and_sections_are_removed(tmp_path: Path) -> None:
 def test_readme_and_agent_docs_follow_the_rename(tmp_path: Path) -> None:
     root = _make_scaffold(tmp_path)
     (root / "README.md").write_text("# mloda-plugin-template\n\nSee `placeholder/feature_groups/`.\n", encoding="utf-8")
-    (root / "CLAUDE.md").write_text("Tests live in `placeholder/.../tests/`.\n", encoding="utf-8")
+    for agent_doc in ("CLAUDE.md", "AGENTS.md"):
+        (root / agent_doc).write_text("Tests live in `placeholder/.../tests/`.\n", encoding="utf-8")
 
     result = _run_customize(root, "acme", "--dist-name", "acme-features")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert (root / "README.md").read_text(encoding="utf-8") == "# acme-features\n\nSee `acme/feature_groups/`.\n"
-    assert (root / "CLAUDE.md").read_text(encoding="utf-8") == "Tests live in `acme/.../tests/`.\n"
+    for agent_doc in ("CLAUDE.md", "AGENTS.md"):
+        assert (root / agent_doc).read_text(encoding="utf-8") == "Tests live in `acme/.../tests/`.\n"
 
 
 @pytest.mark.parametrize(
@@ -600,6 +607,7 @@ def test_unbalanced_markers_abort_before_any_change(tmp_path: Path, content: str
     root = _make_scaffold(tmp_path)
     doc = _add_template_only_content(root)
     doc.write_text(content, encoding="utf-8")
+    configs = {name: (root / name).read_text(encoding="utf-8") for name in ("pyproject.toml", ".releaserc.yaml")}
 
     result = _run_customize(root, "acme")
 
@@ -607,6 +615,7 @@ def test_unbalanced_markers_abort_before_any_change(tmp_path: Path, content: str
     assert "unbalanced template-only markers in docs/guide.md" in result.stderr
     assert (root / "placeholder").is_dir()
     assert doc.read_text(encoding="utf-8") == content
+    assert {name: (root / name).read_text(encoding="utf-8") for name in configs} == configs
     for rel in (*_TEMPLATE_ONLY_FILES, "bin/customize.sh"):
         assert (root / rel).exists(), rel
 
@@ -620,6 +629,8 @@ _LEFTOVER = re.compile(
 
 def test_scaffolded_repo_has_no_template_leftovers(tmp_path: Path) -> None:
     """Customizing a copy of the real tree leaves nothing naming removed template-only content."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "scaffold-test.yml").read_text(encoding="utf-8")
+    assert all(alternative in workflow for alternative in _LEFTOVER.pattern.split("|")), "CI leftover check drifted"
     tracked = subprocess.run(
         ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True, text=True
     ).stdout.split("\0")

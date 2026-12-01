@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import configparser
 import keyword
+import re
 import shlex
 import shutil
 import subprocess
@@ -19,12 +20,7 @@ ISSUE_TEMPLATE = Path(".github/ISSUE_TEMPLATE/issue.yml")
 _HARD_KEYWORDS = [k for k in keyword.kwlist if k.islower()]
 
 # A minimal stand-in for .github/ISSUE_TEMPLATE/issue.yml, not a copy of the
-# real file. The CI "scaffold" job runs bin/customize.sh for real against a
-# full copy of this repo before running the test suite against the result,
-# so by the time these tests run, REPO_ROOT's own issue template may already
-# have had its 'placeholder/' paths rewritten. A fixture copied from
-# REPO_ROOT at test time would silently stop exercising the rewrite in that
-# case; a fixed fixture always contains 'placeholder/' to rewrite.
+# real file, so it always contains 'placeholder/' paths to rewrite.
 _ISSUE_TEMPLATE_FIXTURE = """\
 name: Issue
 body:
@@ -226,10 +222,12 @@ def test_collision_is_detected_from_any_working_directory(tmp_path: Path) -> Non
 
 
 def test_a_free_name_is_not_rejected_by_an_unrelated_caller_directory(tmp_path: Path) -> None:
-    """A directory next to the caller must not shadow a name that is free in the repo."""
+    """A directory next to the caller must not shadow a name that is free in the repo, nor lose its files."""
     root = _make_scaffold(tmp_path)
+    (root / "CONTRIBUTING.md").write_text("template\n", encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "acme").mkdir(parents=True)
+    (elsewhere / "CONTRIBUTING.md").write_text("caller's own\n", encoding="utf-8")
 
     result = subprocess.run(
         ["bash", str(root / "bin" / "customize.sh"), "acme"],
@@ -242,6 +240,8 @@ def test_a_free_name_is_not_rejected_by_an_unrelated_caller_directory(tmp_path: 
     assert result.returncode == 0, result.stdout + result.stderr
     assert (root / "acme").is_dir()
     assert not (root / "placeholder").exists()
+    assert not (root / "CONTRIBUTING.md").exists()
+    assert (elsewhere / "CONTRIBUTING.md").is_file(), "cleanup must only touch the repository root"
 
 
 @pytest.mark.parametrize(
@@ -277,7 +277,7 @@ def test_names_resembling_keywords_are_accepted(tmp_path: Path, name: str) -> No
     assert (root / name).is_dir()
 
 
-@pytest.mark.parametrize("option", ["--author", "--email", "--description", "--repository-url"])
+@pytest.mark.parametrize("option", ["--author", "--email", "--description", "--repository-url", "--dist-name"])
 def test_option_missing_its_value_is_rejected(tmp_path: Path, option: str) -> None:
     root = _make_scaffold(tmp_path)
 
@@ -398,7 +398,8 @@ def _run_placeholders_check(root: Path) -> subprocess.CompletedProcess[str]:
     return result
 
 
-_PYPROJECT_OPTIONS = ("--author", "Acme", "--email", "a@example.com", "--description", "Acme plugin")
+_IDENTITY_OPTIONS = ("--author", "Acme", "--email", "a@example.com", "--description", "Acme plugin")
+_PYPROJECT_OPTIONS = _IDENTITY_OPTIONS + ("--dist-name", "acme-features")
 _URL_OPTION = ("--repository-url", "https://github.com/acme/acme-my-plugin")
 
 
@@ -414,8 +415,20 @@ _URL_OPTION = ("--repository-url", "https://github.com/acme/acme-my-plugin")
         ),
         (_PYPROJECT_OPTIONS, True, None),
         (_URL_OPTION, False, "ERROR: pyproject.toml still contains template placeholder strings."),
+        (
+            _IDENTITY_OPTIONS + _URL_OPTION,
+            False,
+            "ERROR: pyproject.toml still contains template placeholder strings.",
+        ),
     ],
-    ids=["template-url", "own-url", "own-url-with-template-prefix", "no-releaserc", "pyproject-placeholders"],
+    ids=[
+        "template-url",
+        "own-url",
+        "own-url-with-template-prefix",
+        "no-releaserc",
+        "pyproject-placeholders",
+        "default-dist-name",
+    ],
 )
 def test_placeholders_check(tmp_path: Path, options: tuple[str, ...], drop_releaserc: bool, error: str | None) -> None:
     """The placeholders env flags template values left in pyproject.toml or .releaserc.yaml, one at a time."""
@@ -519,22 +532,132 @@ def test_unexpected_entry_point_placeholder_still_fails(tmp_path: Path) -> None:
     assert "stale 'placeholder' references" in result.stderr
 
 
-def test_printed_cleanup_hint_matches_the_readme(tmp_path: Path) -> None:
-    """The hint the script prints must name the same files the README does.
-
-    The script prints its cleanup command on screen the moment scaffolding
-    finishes, which is when people actually run it, so a hint that drifts from
-    the docs is the version that gets followed. It once said
-    ``rm CONTRIBUTING.md bin/customize.sh`` while the docs had already learned
-    to drop tests/test_customize_script.py too, and following it broke tox for
-    every scaffolded plugin. Nothing else covers this: the scaffold CI job runs
-    the documented command rather than the printed one.
-    """
-    documented = _line_starting_with(REPO_ROOT / "README.md", "rm CONTRIBUTING.md")
+def test_dist_name_sets_project_name_and_release_message(tmp_path: Path) -> None:
     root = _make_scaffold(tmp_path)
+
+    result = _run_customize(root, "acme", "--dist-name", "acme-features")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _project_table(root)["name"] == "acme-features"
+    assert "chore(release acme-features):" in (root / ".releaserc.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["-acme", "acme-", "acme features", "acme/features"])
+def test_malformed_dist_names_are_rejected(tmp_path: Path, name: str) -> None:
+    root = _make_scaffold(tmp_path)
+
+    result = _run_customize(root, "acme", "--dist-name", name)
+
+    _assert_rejected(result, root, "--dist-name must be letters, digits")
+
+
+_TEMPLATE_ONLY_FILES = (
+    "CONTRIBUTING.md",
+    "docs/getting-started.md",
+    "tests/test_customize_script.py",
+    ".github/workflows/scaffold-test.yml",
+)
+_MARKED_DOC = """\
+keep 1
+<!-- template-only:start -->
+drop 1
+<!-- template-only:end -->
+keep 2
+   <!-- template-only:start -->
+   drop 2
+   <!-- template-only:end -->
+Inline `<!-- template-only:start -->` is not a marker.
+"""
+
+
+def _add_template_only_content(root: Path) -> Path:
+    """Add the template-only files and a marked doc to a scaffold; returns the doc."""
+    for rel in _TEMPLATE_ONLY_FILES:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("template only\n", encoding="utf-8")
+    doc = root / "docs" / "guide.md"
+    doc.write_text(_MARKED_DOC, encoding="utf-8")
+    doc.chmod(0o640)
+    return doc
+
+
+def test_template_only_files_and_sections_are_removed(tmp_path: Path) -> None:
+    root = _make_scaffold(tmp_path)
+    doc = _add_template_only_content(root)
 
     result = _run_customize(root, "acme")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    printed = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("rm ")]
-    assert printed == [documented], f"script prints {printed}, README documents {documented!r}"
+    assert doc.read_text(encoding="utf-8") == "keep 1\nkeep 2\nInline `<!-- template-only:start -->` is not a marker.\n"
+    assert doc.stat().st_mode & 0o777 == 0o640, "the stripped doc must keep its permissions"
+    for rel in _TEMPLATE_ONLY_FILES:
+        assert not (root / rel).exists(), rel
+    assert not (root / "bin").exists(), "the script must remove itself and the emptied bin/"
+
+
+def test_readme_and_agent_docs_follow_the_rename(tmp_path: Path) -> None:
+    root = _make_scaffold(tmp_path)
+    (root / "README.md").write_text("# mloda-plugin-template\n\nSee `placeholder/feature_groups/`.\n", encoding="utf-8")
+    (root / "CLAUDE.md").write_text("Tests live in `placeholder/.../tests/`.\n", encoding="utf-8")
+
+    result = _run_customize(root, "acme", "--dist-name", "acme-features")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / "README.md").read_text(encoding="utf-8") == "# acme-features\n\nSee `acme/feature_groups/`.\n"
+    assert (root / "CLAUDE.md").read_text(encoding="utf-8") == "Tests live in `acme/.../tests/`.\n"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "a\n<!-- template-only:start -->\nb\n",
+        "a\n<!-- template-only:end -->\nb\n",
+        "<!-- template-only:start -->\n<!-- template-only:start -->\n<!-- template-only:end -->\n",
+    ],
+    ids=["unclosed", "stray-end", "nested"],
+)
+def test_unbalanced_markers_abort_before_any_change(tmp_path: Path, content: str) -> None:
+    """A broken marker would strip to end of file, so the run stops before touching anything."""
+    root = _make_scaffold(tmp_path)
+    doc = _add_template_only_content(root)
+    doc.write_text(content, encoding="utf-8")
+
+    result = _run_customize(root, "acme")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "unbalanced template-only markers in docs/guide.md" in result.stderr
+    assert (root / "placeholder").is_dir()
+    assert doc.read_text(encoding="utf-8") == content
+    for rel in (*_TEMPLATE_ONLY_FILES, "bin/customize.sh"):
+        assert (root / rel).exists(), rel
+
+
+# Kept in step with the leftover check in .github/workflows/scaffold-test.yml.
+_LEFTOVER = re.compile(
+    r"customize\.sh|scaffold-test|getting-started\.md|CONTRIBUTING\.md|test_customize_script"
+    r"|template-only:|#use-this-template|#setup-your-plugin|#contribute-to-this-template"
+)
+
+
+def test_scaffolded_repo_has_no_template_leftovers(tmp_path: Path) -> None:
+    """Customizing a copy of the real tree leaves nothing that names the removed template-only content."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True, text=True
+    ).stdout.split("\0")
+    root = tmp_path / "scaffold"
+    for rel in filter(None, tracked):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / rel, root / rel)
+
+    result = _run_customize(root, "acme", *_PYPROJECT_OPTIONS, *_URL_OPTION)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    leftovers = [
+        f"{path.relative_to(root)}:{number}: {line.strip()}"
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and b"\0" not in (raw := path.read_bytes())
+        for number, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1)
+        if _LEFTOVER.search(line)
+    ]
+    assert leftovers == []
+    assert "# acme-features" in (root / "README.md").read_text(encoding="utf-8").splitlines()

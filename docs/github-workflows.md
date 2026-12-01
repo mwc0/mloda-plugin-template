@@ -1,6 +1,6 @@
 # GitHub Workflows
 
-This project uses three GitHub Actions workflows to automate testing, scaffold validation, and releases.
+This project uses GitHub Actions workflows to automate testing and releases.
 
 Dependency CVE scanning is left to GitHub's native Dependabot security alerts (enable them under **Settings > Code security**), with `tox -e security` (`pip-audit`) available for on-demand local scans. Pulling later template changes into a scaffolded repo is a deliberate, manual step (fetch the template remote and cherry-pick), not an automated job; see [pulling-template-updates.md](pulling-template-updates.md) for the commands and the two conflicts you should expect.
 
@@ -15,6 +15,7 @@ Dependency CVE scanning is left to GitHub's native Dependabot security alerts (e
 **Purpose:** Runs the full test suite using tox across multiple Python versions (3.11, 3.12, 3.13, 3.14). This includes pytest, ruff linting, mypy type checking, and bandit security analysis.
 
 **Requirements:** None. This workflow uses only public GitHub Actions and requires no secrets.
+<!-- template-only:start -->
 
 ## Scaffold Rename Workflow
 
@@ -25,9 +26,10 @@ Dependency CVE scanning is left to GitHub's native Dependabot security alerts (e
 - Pull request to `main`
 - Manual dispatch
 
-**Purpose:** Copies the template to a scratch directory, runs `bin/customize.sh` against the copy, and runs tox on the renamed scaffold. This proves the customize step still produces a green plugin end to end. It emits a per-PR check named `scaffold`.
+**Purpose:** Copies the template to a scratch directory, runs `bin/customize.sh` against the copy, checks that no template-only references are left, and runs tox on the renamed scaffold. This proves the customize step still produces a green plugin end to end. It emits a per-PR check named `scaffold`.
 
 **Requirements:** None. Uses only public GitHub Actions and requires no secrets.
+<!-- template-only:end -->
 
 ## Release Workflow
 

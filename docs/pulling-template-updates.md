@@ -42,7 +42,7 @@ the ones you will actually hit.
 ### Conflicts in `pyproject.toml`
 
 This is the common one, and it happens even for commits that never touch your
-package directory. `customize.sh` rewrote `name`, `description` and `authors`,
+package directory. Scaffolding rewrote `name`, `description` and `authors`,
 so any template commit editing a nearby line conflicts against your values.
 
 Picking up a dependency cap looks like this:
@@ -77,7 +77,7 @@ from placeholder.extenders.my_plugin.my_extender import MyExtender
 >>>>>>> (fix(customize): ...):placeholder/extenders/my_plugin/tests/test_my_extender.py
 ```
 
-So what conflicts is the **import lines**, not the paths: `customize.sh`
+So what conflicts is the **import lines**, not the paths: scaffolding
 rewrote `from placeholder.` to `from <your_package>.`, and the template commit
 still says `placeholder`. Resolve by keeping your package name and taking the
 template's change to the rest of the line.
@@ -110,5 +110,6 @@ CI enforces this for `pyproject.toml`, and for a `repositoryUrl` in
 `.releaserc.yaml` that still names the template repository, through a separate
 `tox -e placeholders` environment that the default `tox` gate does not run. A
 plugin that never set `repositoryUrl` starts failing that check once it pulls
-this rule; set it to the plugin's own repository. A hand-resolved conflict can
+this rule; set it to the plugin's own repository. The same holds for a
+`name` still ending in `-my-plugin`, the scaffold's default. A hand-resolved conflict can
 leave `placeholder` anywhere else, so run the grep yourself.

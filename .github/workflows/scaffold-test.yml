@@ -40,8 +40,7 @@ jobs:
             --dist-name acme-features
 
       - name: Check the scaffold for template-only leftovers
-        # customize.sh removes the template-only files and docs sections; anything
-        # still naming them breaks or misleads every scaffolded plugin.
+        # Anything still naming the removed template-only content misleads scaffolded plugins.
         working-directory: /tmp/scaffold
         run: |
           if grep -rnIE \

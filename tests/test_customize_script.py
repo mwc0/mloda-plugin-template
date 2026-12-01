@@ -640,7 +640,7 @@ _LEFTOVER = re.compile(
 
 
 def test_scaffolded_repo_has_no_template_leftovers(tmp_path: Path) -> None:
-    """Customizing a copy of the real tree leaves nothing that names the removed template-only content."""
+    """Customizing a copy of the real tree leaves nothing naming removed template-only content."""
     tracked = subprocess.run(
         ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True, text=True
     ).stdout.split("\0")

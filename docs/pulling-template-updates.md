@@ -93,12 +93,12 @@ git cherry-pick --abort
 
 ### Template-only files
 
-Scaffolding deletes the files that only serve the template (`CONTRIBUTING.md`,
-`docs/getting-started.md`, `.github/workflows/scaffold-test.yml`,
-`tests/test_customize_script.py`, `bin/customize.sh`). A template commit that
-edits one of them conflicts as modify/delete; keep it deleted with `git rm`.
-Repos scaffolded before this cleanup existed still carry them, and their
-`scaffold-test.yml` fails CI; delete those files with `git rm` too.
+Scaffolding deletes the files that only serve the template: its contributor
+guide, its getting-started walkthrough, the scaffold workflow, and the setup
+script with its test. A template commit that edits one of them conflicts as
+modify/delete; keep it deleted with `git rm`. Repos scaffolded before this
+cleanup existed may still carry them, and their scaffold workflow fails CI
+because the setup script is gone; delete those files with `git rm` too.
 
 ## Confirm before moving on
 
